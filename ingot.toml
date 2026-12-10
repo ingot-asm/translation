@@ -1,6 +1,5 @@
-# ingot/translation — draft manifest (P1-0; PACKAGES.md "The manifest"). Read by
-# tools/modules.sh and tools/deps.sh while every package still lives in the
-# framework repository.
+# ingot/translation — the package manifest (the format: ingot-asm/cli README, "The manifest";
+# the design: PACKAGES.md in ingot-asm/framework).
 name         = "ingot/translation"
 version      = "0.1.0"
 description  = "The translator: __(), trans_choice(), JSON and PHP language files."
