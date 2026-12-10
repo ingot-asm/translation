@@ -8,7 +8,7 @@
 //  ("en" when unset); APP_FALLBACK_LOCALE (unset: none) only matters for
 //  choice(), as in Laravel (group files, where it also applies, don't exist
 //  here). Semantics follow Translator::get/choice/makeReplacements and
-//  MessageSelector::choose (tests/blade/oracle/vendor/illuminate/translation).
+//  MessageSelector::choose (View/tests/blade/oracle/vendor/illuminate/translation).
 // ============================================================================
 .include "ingot.inc"
 
@@ -29,18 +29,18 @@ l_badjson:   .asciz "Translation file contains an invalid JSON structure"
 // ---------------------------------------------------------------------------
 //  locales and files
 // ---------------------------------------------------------------------------
-// void _lang_reset() — per request (from _view_reset); leaf
-FN _lang_reset
+// void _translation_lang_reset() — per request (from _view_reset); leaf
+FN _translation_lang_reset
     TLA x9, T_lang_state
     stp xzr, xzr, [x9]
     ret
 
-// (ptr, len) _lang_locale() — APP_LOCALE, "en" when unset or empty
-FN _lang_locale
+// (ptr, len) _translation_lang_locale() — APP_LOCALE, "en" when unset or empty
+FN _translation_lang_locale
     stp x29, x30, [sp, #-16]!
     mov x29, sp
     LSTR x0, "APP_LOCALE"
-    bl _env
+    bl _dotenv_env
     cbz x0, 1f
     cbnz x1, 2f
 1:  LA x0, l_en
@@ -48,20 +48,20 @@ FN _lang_locale
 2:  ldp x29, x30, [sp], #16
     ret
 
-// (ptr, len) _lang_fallback() — APP_FALLBACK_LOCALE; ptr 0 when unset or empty
-FN _lang_fallback
+// (ptr, len) _translation_lang_fallback() — APP_FALLBACK_LOCALE; ptr 0 when unset or empty
+FN _translation_lang_fallback
     stp x29, x30, [sp, #-16]!
     mov x29, sp
     LSTR x0, "APP_FALLBACK_LOCALE"
-    bl _env
+    bl _dotenv_env
     cbnz x1, 1f
     mov x0, #0
 1:  ldp x29, x30, [sp], #16
     ret
 
-// ARR* _lang_table(loc_ptr, loc_len) — the locale's JSON lines, 0 if none.
+// ARR* _translation_lang_table(loc_ptr, loc_len) — the locale's JSON lines, 0 if none.
 // A locale with '/', '\', ".." or NUL (Laravel refuses those) has no file.
-FN _lang_table
+FN _translation_lang_table
     ENTER
     mov x19, x0
     mov x20, x1
@@ -76,7 +76,7 @@ FN _lang_table
     b.ne 2f
     mov x1, x19
     mov x2, x20
-    bl _mem_eq
+    bl _core_mem_eq
     cbz x0, 2f
     ldr x0, [x21, #16]
     LEAVE
@@ -108,7 +108,7 @@ FN _lang_table
     b.lo 11b
     // <LANG_PATH>/<locale>.json
     LSTR x0, "LANG_PATH"
-    bl _env
+    bl _dotenv_env
     cbz x1, 13f
     mov x25, x0
     mov x26, x1
@@ -121,30 +121,30 @@ FN _lang_table
     TLA x0, T_lang_path
     mov x1, x25
     mov x2, x26
-    bl _mem_copy
+    bl _core_mem_copy
     mov w9, #47
     strb w9, [x0], #1
     mov x1, x19
     mov x2, x20
-    bl _mem_copy
+    bl _core_mem_copy
     LSTR x1, ".json"
-    bl _buf_cstr
+    bl _core_buf_cstr
     strb wzr, [x0]
     TLA x0, T_lang_path
-    bl _file_read
+    bl _core_file_read
     cbz x0, 30f
     mov x2, #1
-    bl _json_decode
+    bl _core_json_decode
     cmp x0, #V_ARRAY
     b.ne 20f
     mov x24, x1
     b 30f
 20: TLA x0, T_lang_path               // Laravel throws; here: no lines
-    bl _str_len
+    bl _core_str_len
     mov x2, x0
     TLA x1, T_lang_path
     LA x0, l_badjson
-    bl _cm_report
+    bl _core_cm_report
 30: cmp x22, #LC_MAX
     b.hs 31f
     stp x19, x20, [x21]
@@ -156,20 +156,20 @@ FN _lang_table
 80: mov x0, #0
     LEAVE
 
-// (t,a,b) _lang_line(key_ptr, key_len, loc_ptr, loc_len) — the locale's line
+// (t,a,b) _translation_lang_line(key_ptr, key_len, loc_ptr, loc_len) — the locale's line
 // for the key; V_UNDEF when there is none (or it is null)
-FN _lang_line
+FN _translation_lang_line
     ENTER
     mov x19, x0
     mov x20, x1
     mov x0, x2
     mov x1, x3
-    bl _lang_table
+    bl _translation_lang_table
     cbz x0, 8f
     mov x1, #V_STR
     mov x2, x19
     mov x3, x20
-    bl _arr_find
+    bl _core_arr_find
     cbz x0, 8f
     ldp x9, x1, [x0]
     ldr x2, [x0, #16]
@@ -185,9 +185,9 @@ FN _lang_line
 // ---------------------------------------------------------------------------
 //  Translator::get, makeReplacements
 // ---------------------------------------------------------------------------
-// (ptr, len) _trans_get(key_ptr, key_len, replace_ARR, loc_ptr, loc_len) —
+// (ptr, len) _translation_get(key_ptr, key_len, replace_ARR, loc_ptr, loc_len) —
 // loc_ptr 0: the current locale. Missing (or falsy) lines give the key.
-FN _trans_get
+FN _translation_get
     ENTER
     mov x19, x0
     mov x20, x1
@@ -195,30 +195,30 @@ FN _trans_get
     mov x22, x3
     mov x23, x4
     cbnz x22, 1f
-    bl _lang_locale
+    bl _translation_lang_locale
     mov x22, x0
     mov x23, x1
 1:  mov x0, x19
     mov x1, x20
     mov x2, x22
     mov x3, x23
-    bl _lang_line
+    bl _translation_lang_line
     cmn x0, #1
     b.eq 3f
     mov x24, x0
     mov x25, x1
     mov x26, x2
-    bl _val_truthy                  // $line ?: $key
+    bl _core_val_truthy                  // $line ?: $key
     cbz x0, 3f
     mov x0, x24
     mov x1, x25
     mov x2, x26
-    bl _val_to_str
+    bl _core_val_to_str
     b 4f
 3:  mov x0, x19
     mov x1, x20
 4:  mov x2, x21
-    bl _trans_replace
+    bl _translation_replace
     LEAVE
 
 // (ptr, len) _tr_case(ptr, len, upper) — Str::upper (upper = 1) or
@@ -230,7 +230,7 @@ _tr_case:
     mov x21, x2
     cbz x20, 9f
     mov x0, x20
-    bl _arena_alloc
+    bl _core_arena_alloc
     cbz x0, 9f
     mov x22, x0
     mov x9, #0
@@ -250,10 +250,10 @@ _tr_case:
     mov x1, x20
     LEAVE
 
-// (ptr, len) _trans_replace(line_ptr, line_len, replace_ARR) —
+// (ptr, len) _translation_replace(line_ptr, line_len, replace_ARR) —
 // makeReplacements(): strtr(line, [':Key' => Ucfirst(v), ':KEY' => UPPER(v),
 // ':key' => v, ...]); longest pattern first, later duplicates win
-FN _trans_replace
+FN _translation_replace
     ENTER
     mov x19, x0
     mov x20, x1
@@ -263,7 +263,7 @@ FN _trans_replace
     ldr x22, [x2, #ARR_ENTRIES]
     mov x9, #3 * TR_SIZE
     mul x0, x21, x9
-    bl _arena_alloc
+    bl _core_arena_alloc
     cbz x0, 90f
     mov x23, x0                     // records
     mov x24, x0                     // cursor
@@ -274,11 +274,11 @@ FN _trans_replace
     madd x26, x25, x9, x22          // entry
     ldp x0, x1, [x26, #ENT_KEY]
     ldr x2, [x26, #ENT_KEY + 16]
-    bl _val_to_str
+    bl _core_val_to_str
     stp x0, x1, [x24, #2 * TR_SIZE] // ':key'
     ldp x0, x1, [x26, #ENT_VAL]
     ldr x2, [x26, #ENT_VAL + 16]
-    bl _val_to_str
+    bl _core_val_to_str
     stp x0, x1, [x24, #2 * TR_SIZE + 16]
     ldp x0, x1, [x24, #2 * TR_SIZE]
     mov x2, #0
@@ -307,7 +307,7 @@ FN _trans_replace
     bl _tr_strtr
     mov x25, x0
     add x0, x0, #1
-    bl _arena_alloc
+    bl _core_arena_alloc
     cbz x0, 90f
     mov x26, x0
     mov x4, x0
@@ -358,7 +358,7 @@ _tr_strtr:
     add x0, x0, #1
     mov x1, x11
     mov x2, x12
-    bl _mem_eq
+    bl _core_mem_eq
     ldr x12, [sp], #16
     ldp x10, x11, [sp], #16
     cbz x0, 4f
@@ -370,7 +370,7 @@ _tr_strtr:
     ldp x1, x2, [x26, #16]
     cbz x23, 51f
     add x0, x23, x25
-    bl _mem_copy
+    bl _core_mem_copy
     ldr x2, [x26, #24]
 51: add x25, x25, x2
     add x24, x24, x27
@@ -461,14 +461,14 @@ _tr_cond:
 8:  mov x2, #-1
     ret
 
-// bool _tr_holds(cond_ptr, cond_len, num_slot) — extractFromString's test
-FN _tr_holds
+// bool _translation_tr_holds(cond_ptr, cond_len, num_slot) — extractFromString's test
+FN _translation_tr_holds
     ENTER
     mov x19, x0
     mov x20, x1
     mov x21, x2
     mov w2, #44
-    bl _mem_chr
+    bl _core_mem_chr
     tbnz x0, #63, 50f
     mov x22, x0                     // from = cond[0, comma)
     add x23, x19, x0
@@ -526,10 +526,10 @@ _tr_cmp:
     mov x3, #V_STR
     ldp x0, x1, [x21]
     ldr x2, [x21, #16]
-    b _val_compare
+    b _core_val_compare
 
-// idx _plural_index(loc_ptr, loc_len, num_slot) — getPluralIndex()
-FN _plural_index
+// idx _translation_plural_index(loc_ptr, loc_len, num_slot) — getPluralIndex()
+FN _translation_plural_index
     ENTER
     mov x19, x0
     mov x20, x1
@@ -543,25 +543,25 @@ FN _plural_index
     add x0, x22, #1
     mov x1, x19
     mov x2, x20
-    bl _mem_copy
+    bl _core_mem_copy
     mov w9, #32
     strb w9, [x0], #1
     strb wzr, [x0]
     mov x23, #1                     // rule
-    LA x0, _plural_rule1
-    bl _str_len
+    LA x0, _translation_plural_rule1
+    bl _core_str_len
     mov x1, x0
-    LA x0, _plural_rule1
+    LA x0, _translation_plural_rule1
     mov x2, x22
-    bl _mem_find_cstr
+    bl _core_mem_find_cstr
     tbz x0, #63, 10f
     mov x23, #2
-    LA x0, _plural_rule2
-    bl _str_len
+    LA x0, _translation_plural_rule2
+    bl _core_str_len
     mov x1, x0
-    LA x0, _plural_rule2
+    LA x0, _translation_plural_rule2
     mov x2, x22
-    bl _mem_find_cstr
+    bl _core_mem_find_cstr
     tbnz x0, #63, 80f
     // is_numeric($number) → abs($number)
 10: ldp x24, x25, [x21]
@@ -576,7 +576,7 @@ FN _plural_index
     b.ne 20f
 11: mov x0, x25
     mov x1, x26
-    bl _val_is_numeric
+    bl _core_val_is_numeric
     cbz x0, 20f
     mov x24, x0                     // V_INT or V_FLOAT
     mov x25, x1
@@ -597,7 +597,7 @@ FN _plural_index
     mov x3, #V_INT
     mov x4, #1
     mov x5, #0
-    bl _val_loose_eq
+    bl _core_val_loose_eq
     cbnz x0, 80f
     cmp x23, #2
     b.ne 81f
@@ -607,16 +607,16 @@ FN _plural_index
     mov x3, #V_INT
     mov x4, #0
     mov x5, #0
-    bl _val_loose_eq
+    bl _core_val_loose_eq
     cbnz x0, 80f
 81: mov x0, #1
     LEAVE
 80: mov x0, #0
     LEAVE
 
-// (ptr, len) _tr_trim(ptr, len) — PHP trim() (leaf)
-.globl _tr_trim                     // also the View bridge's @endlang
-_tr_trim:
+// (ptr, len) _translation_tr_trim(ptr, len) — PHP trim() (leaf)
+.globl _translation_tr_trim                     // also the View bridge's @endlang
+_translation_tr_trim:
 1:  cbz x1, 9f
     ldrb w9, [x0]
     cmp w9, #32
@@ -646,9 +646,9 @@ _tr_trim:
     cbnz x1, 3b
 9:  ret
 
-// (ptr, len) _trans_select(line, line_len, num_slot, loc_ptr, loc_len) —
+// (ptr, len) _translation_select(line, line_len, num_slot, loc_ptr, loc_len) —
 // MessageSelector::choose(); loc_ptr 0 = no locale (plural index 0)
-FN _trans_select
+FN _translation_select
     ENTER
     mov x19, x0
     mov x20, x1
@@ -660,7 +660,7 @@ FN _trans_select
 1:  add x0, x19, x24
     sub x1, x20, x24
     mov w2, #124
-    bl _mem_chr
+    bl _core_mem_chr
     sub x9, x20, x24
     cmp x0, #0
     csel x25, x0, x9, ge            // segment length
@@ -670,12 +670,12 @@ FN _trans_select
     tbnz x2, #63, 3f
     mov x26, x2
     mov x2, x21
-    bl _tr_holds
+    bl _translation_tr_holds
     cbz x0, 3f
     add x0, x19, x24
     add x0, x0, x26
     sub x1, x25, x26
-    bl _tr_trim
+    bl _translation_tr_trim
     LEAVE
 3:  add x24, x24, x25
     add x24, x24, #1
@@ -685,14 +685,14 @@ FN _trans_select
     mov x0, x22
     mov x1, x23
     mov x2, x21
-    bl _plural_index
+    bl _translation_plural_index
     mov x26, x0
     mov x24, #0                     // segment start
     mov x27, #0                     // segment index
 4:  add x0, x19, x24
     sub x1, x20, x24
     mov w2, #124
-    bl _mem_chr
+    bl _core_mem_chr
     sub x9, x20, x24
     cmp x0, #0
     csel x25, x0, x9, ge
@@ -732,13 +732,13 @@ _tr_arg_locale:
     madd x19, x2, x9, x0
     ldp x0, x1, [x19]
     ldr x2, [x19, #16]
-    bl _val_truthy
+    bl _core_val_truthy
     cbz x0, 8f
     ldp x0, x1, [x19]
     ldr x2, [x19, #16]
-    bl _val_to_str
+    bl _core_val_to_str
     LEAVE
-8:  bl _lang_locale
+8:  bl _translation_lang_locale
     LEAVE
 
 // ARR* _tr_arg_arr(argv, argc, i) — argument i if it is an array, else 0 (leaf)
@@ -756,13 +756,13 @@ _tr_arg_arr:
     ret
 
 // Translator::get(key, replace = [], locale = null) — also trans(key, ...)
-FN _tr_get_argv
+FN _translation_tr_get_argv
     ENTER
     mov x19, x0
     mov x20, x1
     ldp x0, x1, [x19]
     ldr x2, [x19, #16]
-    bl _val_to_str
+    bl _core_val_to_str
     mov x21, x0
     mov x22, x1
     mov x0, x19
@@ -779,7 +779,7 @@ FN _tr_get_argv
     mov x0, x21
     mov x1, x22
     mov x2, x23
-    bl _trans_get
+    bl _translation_get
     mov x2, x1
     mov x1, x0
     mov x0, #V_STR
@@ -796,7 +796,7 @@ _tr_key_null:
 1:  ret
 
 // __(key = null, replace = [], locale = null) — null for a null key
-FN _fn___
+FN _translation_fn___
     stp x29, x30, [sp, #-32]!
     mov x29, sp
     stp x0, x1, [sp, #16]
@@ -804,14 +804,14 @@ FN _fn___
     mov x9, x0
     ldp x0, x1, [sp, #16]
     ldp x29, x30, [sp], #32
-    cbz x9, _tr_get_argv
+    cbz x9, _translation_tr_get_argv
     mov x0, #V_NULL
     mov x1, #0
     mov x2, #0
     ret
 
 // trans(key = null, replace = [], locale = null) — the translator for a null key
-FN _fn_trans
+FN _translation_fn_trans
     stp x29, x30, [sp, #-32]!
     mov x29, sp
     stp x0, x1, [sp, #16]
@@ -819,14 +819,14 @@ FN _fn_trans
     mov x9, x0
     ldp x0, x1, [sp, #16]
     ldp x29, x30, [sp], #32
-    cbz x9, _tr_get_argv
+    cbz x9, _translation_tr_get_argv
     mov x0, #V_OBJECT
     mov x1, #OBJ_TRANSLATOR
     mov x2, #0
     ret
 
 // trans_choice(key, number, replace = [], locale = null) — Translator::choice
-FN _fn_trans_choice
+FN _translation_fn_trans_choice
     ENTER
     mov x19, x0
     mov x20, x1
@@ -834,7 +834,7 @@ FN _fn_trans_choice
     b.lo 90f
     ldp x0, x1, [x19]
     ldr x2, [x19, #16]
-    bl _val_to_str
+    bl _core_val_to_str
     mov x21, x0                     // key
     mov x22, x1
     // the number; countables are counted
@@ -850,7 +850,7 @@ FN _fn_trans_choice
     b.eq 2f
     cmp x0, #V_TABLE
     b.ne 3f
-2:  bl _val_count
+2:  bl _core_val_count
     mov x1, x0
     mov x0, #V_INT
     stp x0, x1, [x23]
@@ -867,10 +867,10 @@ FN _fn_trans_choice
     mov x1, x22
     mov x2, x24
     mov x3, x25
-    bl _lang_line
+    bl _translation_lang_line
     cmn x0, #1
     b.ne 5f
-    bl _lang_fallback
+    bl _translation_lang_fallback
     mov x24, x0
     mov x25, x1
     // $line = get($key, [], $locale)
@@ -879,12 +879,12 @@ FN _fn_trans_choice
     mov x2, #0
     mov x3, x24
     mov x4, x25
-    bl _trans_get
+    bl _translation_get
     // choose($line, $number, $locale)
     mov x2, x23
     mov x3, x24
     mov x4, x25
-    bl _trans_select
+    bl _translation_select
     mov x24, x0
     mov x25, x1
     // $replace['count'] ??= $number
@@ -897,21 +897,21 @@ FN _fn_trans_choice
     mov x1, #V_STR
     LA x2, l_count
     mov x3, #5
-    bl _arr_find
+    bl _core_arr_find
     cbz x0, 7f
     ldr x9, [x0]
     cmp x9, #V_NULL
     b.gt 8f
 7:  mov x0, x26
-    bl _arr_clone
+    bl _core_arr_clone
     b 61f
 6:  mov x0, #1
-    bl _arr_new
+    bl _core_arr_new
 61: mov x26, x0
     mov x1, #V_STR
     LA x2, l_count
     mov x3, #5
-    bl _arr_slot
+    bl _core_arr_slot
     ldp x9, x10, [x23]
     ldr x11, [x23, #16]
     stp x9, x10, [x0]
@@ -919,20 +919,20 @@ FN _fn_trans_choice
 8:  mov x0, x24
     mov x1, x25
     mov x2, x26
-    bl _trans_replace
+    bl _translation_replace
     mov x2, x1
     mov x1, x0
     mov x0, #V_STR
     LEAVE
 90: LSTR x0, "trans_choice() expects at least 2 arguments"
-    bl _val_set_error
+    bl _core_val_set_error
     mov x0, #V_NULL
     mov x1, #0
     mov x2, #0
     LEAVE
 
 // app() — the application; app('translator') — the translator
-FN _fn_app
+FN _translation_fn_app
     ENTER
     mov x19, x0
     mov x20, x1
@@ -940,9 +940,9 @@ FN _fn_app
     cbnz x0, 1f
     ldp x0, x1, [x19]
     ldr x2, [x19, #16]
-    bl _val_to_str
+    bl _core_val_to_str
     LA x2, l_translator
-    bl _slice_eq_cstr
+    bl _core_slice_eq_cstr
     cbz x0, 8f
     mov x0, #V_OBJECT
     mov x1, #OBJ_TRANSLATOR
@@ -953,7 +953,7 @@ FN _fn_app
     mov x2, #0
     LEAVE
 8:  LSTR x0, "app(): unknown binding (only app() and app('translator') exist)"
-    bl _val_set_error
+    bl _core_val_set_error
     mov x0, #V_NULL
     mov x1, #0
     mov x2, #0
@@ -963,10 +963,10 @@ FN _fn_app
 //  methods (Helpers' h_methods): (t,a,b) handler(recv_slot, argv, argc)
 // ---------------------------------------------------------------------------
 // app()->getLocale() / currentLocale(), translator->getLocale()
-FN _apm_get_locale
+FN _translation_apm_get_locale
     stp x29, x30, [sp, #-16]!
     mov x29, sp
-    bl _lang_locale
+    bl _translation_lang_locale
     mov x2, x1
     mov x1, x0
     mov x0, #V_STR
@@ -974,23 +974,23 @@ FN _apm_get_locale
     ret
 
 // app()->isLocale(locale)
-FN _apm_is_locale
+FN _translation_apm_is_locale
     ENTER
     mov x19, x1
     mov x20, x2
-    bl _lang_locale
+    bl _translation_lang_locale
     mov x21, x0
     mov x22, x1
     mov x0, #0
     cbz x20, 9f
     ldp x0, x1, [x19]
     ldr x2, [x19, #16]
-    bl _val_to_str
+    bl _core_val_to_str
     cmp x1, x22
     b.ne 8f
     mov x1, x21
     mov x2, x22
-    bl _mem_eq
+    bl _core_mem_eq
     b 9f
 8:  mov x0, #0
 9:  mov x1, x0
@@ -999,22 +999,22 @@ FN _apm_is_locale
     LEAVE
 
 // translator->get(key, replace, locale) / ->choice(key, number, replace, locale)
-FN _tm_get
+FN _translation_tm_get
     mov x0, x1
     mov x1, x2
     cbz x1, 1f
-    b _tr_get_argv
+    b _translation_tr_get_argv
 1:  mov x0, #V_NULL
     mov x1, #0
     mov x2, #0
     ret
-FN _tm_choice
+FN _translation_tm_choice
     mov x0, x1
     mov x1, x2
-    b _fn_trans_choice
+    b _translation_fn_trans_choice
 
 // translator->has(key, locale = null) — a non-null JSON line exists
-FN _tm_has
+FN _translation_tm_has
     ENTER
     mov x19, x1
     mov x20, x2
@@ -1022,7 +1022,7 @@ FN _tm_has
     cbz x20, 9f
     ldp x0, x1, [x19]
     ldr x2, [x19, #16]
-    bl _val_to_str
+    bl _core_val_to_str
     mov x21, x0
     mov x22, x1
     mov x0, x19
@@ -1033,7 +1033,7 @@ FN _tm_has
     mov x3, x1
     mov x0, x21
     mov x1, x22
-    bl _lang_line
+    bl _translation_lang_line
     cmn x0, #1
     cset x0, ne
 9:  mov x1, x0

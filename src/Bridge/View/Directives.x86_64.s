@@ -1,10 +1,11 @@
 # ============================================================================
 #  Translation's Blade directives — the Translation/View bridge: @lang …
 #  @endlang, @choice (registered in registry.s here). Uses Translation
-#  (_fn___, _fn_trans_choice, _trans_get, _tr_trim) and the View directive
-#  API (_dir_args, _arg_arr, _cap_begin/_end, _tok_next; include/view.inc).
+#  (_translation_fn___, _translation_fn_trans_choice, _translation_get, _translation_tr_trim) and the View directive
+#  API (_view_dir_args, _view_arg_arr, _view_cap_begin/_end, _view_tok_next; include/view.inc).
 # ============================================================================
 .include "ingot.inc"
+.include "view.inc"
 
 SECTION_CSTRING
 l_lang:      .asciz "lang"
@@ -19,7 +20,7 @@ SECTION_TEXT
 #   rbx ARR*, r12 count
 _tr_dir_argv:
     ENTER
-    call _dir_args
+    call _view_dir_args
     test rax, rax
     jz 8f
     mov rbx, rax
@@ -27,7 +28,7 @@ _tr_dir_argv:
     test r12, r12
     jz 8f
     imul rdi, r12, SLOT_SIZE
-    call _arena_alloc
+    call _core_arena_alloc
     test rax, rax
     jz 8f
     mov r9, qword ptr [rbx + ARR_ENTRIES]
@@ -56,14 +57,14 @@ _tr_echo_str:
     jne 1f
     mov rdi, rsi
     mov rsi, rdx
-    jmp _echo
+    jmp _http_echo
 1:  ret
 
 # @lang(key, replace, locale) — echo app('translator')->get(...), unescaped.
 # @lang / @lang([replacements]) ... @endlang — translate the block's trimmed
 # output (startTranslation / renderTranslation).
 #   rbx args, r12 end, r13 args length, r14 block replacements
-FN _bd_lang
+FN _translation_bd_lang
     ENTER
     mov r12, rsi
     TLA rax, T_dir_tok
@@ -76,10 +77,10 @@ FN _bd_lang
     jz 1f
     cmp byte ptr [rbx], 91          # '[': a block with replacements
     jne 1f
-    call _dir_args
+    call _view_dir_args
     mov rdi, rax
     xor esi, esi
-    call _arg_arr
+    call _view_arg_arr
     mov r14, rax
     jmp 5f
 1:  call _tr_dir_argv
@@ -87,7 +88,7 @@ FN _bd_lang
     jz 9f
     mov rdi, rax
     mov rsi, rdx
-    call _fn___
+    call _translation_fn___
     mov rdi, rax
     mov rsi, rdx
     mov rdx, rcx
@@ -96,47 +97,47 @@ FN _bd_lang
 5:  mov qword ptr fs:[T_lang_state + 8], r14
     LA rdi, l_lang
     mov esi, 4
-    call _cap_begin
+    call _view_cap_begin
 9:  mov rdi, r12
-    call _tok_next
+    call _view_tok_next
     LEAVE
 
 # @endlang — echo get(trim(captured), replacements)
-FN _bd_endlang
+FN _translation_bd_endlang
     ENTER
     mov r12, rsi
-    call _cap_end
+    call _view_cap_end
     test rax, rax
     jz 9f
     mov rdi, rcx
     mov rsi, r8
-    call _tr_trim
+    call _translation_tr_trim
     mov rdi, rax
     mov rsi, rdx
     mov rdx, qword ptr fs:[T_lang_state + 8]
     xor ecx, ecx
     xor r8d, r8d
-    call _trans_get
+    call _translation_get
     mov rdi, rax
     mov rsi, rdx
-    call _echo
+    call _http_echo
 9:  mov rdi, r12
-    call _tok_next
+    call _view_tok_next
     LEAVE
 
 # @choice(key, number, replace, locale) — echo app('translator')->choice(...)
-FN _bd_choice
+FN _translation_bd_choice
     ENTER
     mov r12, rsi
     call _tr_dir_argv
     mov rdi, rax
     mov rsi, rdx
-    call _fn_trans_choice
+    call _translation_fn_trans_choice
     mov rdi, rax
     mov rsi, rdx
     mov rdx, rcx
     call _tr_echo_str
     mov rdi, r12
-    call _tok_next
+    call _view_tok_next
     LEAVE
 

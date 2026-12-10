@@ -9,7 +9,7 @@
 #  ("en" when unset); APP_FALLBACK_LOCALE (unset: none) only matters for
 #  choice(), as in Laravel (group files, where it also applies, don't exist
 #  here). Semantics follow Translator::get/choice/makeReplacements and
-#  MessageSelector::choose (tests/blade/oracle/vendor/illuminate/translation).
+#  MessageSelector::choose (View/tests/blade/oracle/vendor/illuminate/translation).
 #
 #  Unlike arm64 (where _tr_cmp reads the caller's x21), _tr_cmp takes the
 #  number slot as an explicit third argument.
@@ -33,18 +33,18 @@ l_badjson:   .asciz "Translation file contains an invalid JSON structure"
 # ---------------------------------------------------------------------------
 #  locales and files
 # ---------------------------------------------------------------------------
-# void _lang_reset() — per request (from _view_reset); leaf
-FN _lang_reset
+# void _translation_lang_reset() — per request (from _view_reset); leaf
+FN _translation_lang_reset
     mov qword ptr fs:[T_lang_state], 0
     mov qword ptr fs:[T_lang_state + 8], 0
     ret
 
-# (ptr, len) _lang_locale() — APP_LOCALE, "en" when unset or empty
-FN _lang_locale
+# (ptr, len) _translation_lang_locale() — APP_LOCALE, "en" when unset or empty
+FN _translation_lang_locale
     push rbp
     mov rbp, rsp
     LSTR rdi, "APP_LOCALE"
-    call _env
+    call _dotenv_env
     test rax, rax
     jz 1f
     test rdx, rdx
@@ -54,23 +54,23 @@ FN _lang_locale
 2:  pop rbp
     ret
 
-# (ptr, len) _lang_fallback() — APP_FALLBACK_LOCALE; ptr 0 when unset or empty
-FN _lang_fallback
+# (ptr, len) _translation_lang_fallback() — APP_FALLBACK_LOCALE; ptr 0 when unset or empty
+FN _translation_lang_fallback
     push rbp
     mov rbp, rsp
     LSTR rdi, "APP_FALLBACK_LOCALE"
-    call _env
+    call _dotenv_env
     test rdx, rdx
     jnz 1f
     xor eax, eax
 1:  pop rbp
     ret
 
-# ARR* _lang_table(loc_ptr, loc_len) — the locale's JSON lines, 0 if none.
+# ARR* _translation_lang_table(loc_ptr, loc_len) — the locale's JSON lines, 0 if none.
 # A locale with '/', '\', ".." or NUL (Laravel refuses those) has no file.
 #   rbx locale, r12 its length, r13 cache entry, r14 cached count, r15 ARR*,
 #   [rsp] cache index, [rsp + 8] / [rsp + 16] LANG_PATH ptr / len
-FN _lang_table
+FN _translation_lang_table
     ENTER 32
     mov rbx, rdi
     mov r12, rsi
@@ -86,7 +86,7 @@ FN _lang_table
     mov rdi, qword ptr [r13]
     mov rsi, rbx
     mov rdx, r12
-    call _mem_eq
+    call _core_mem_eq
     test rax, rax
     jz 2f
     mov rax, qword ptr [r13 + 16]
@@ -120,7 +120,7 @@ FN _lang_table
     jb 11b
     # <LANG_PATH>/<locale>.json
     LSTR rdi, "LANG_PATH"
-    call _env
+    call _dotenv_env
     test rdx, rdx
     jz 13f
     mov qword ptr [rsp + 8], rax
@@ -136,34 +136,34 @@ FN _lang_table
     TLA rdi, T_lang_path
     mov rsi, qword ptr [rsp + 8]
     mov rdx, qword ptr [rsp + 16]
-    call _mem_copy
+    call _core_mem_copy
     mov byte ptr [rax], 47
     lea rdi, [rax + 1]
     mov rsi, rbx
     mov rdx, r12
-    call _mem_copy
+    call _core_mem_copy
     mov rdi, rax
     LSTR rsi, ".json"
-    call _buf_cstr
+    call _core_buf_cstr
     mov byte ptr [rax], 0
     TLA rdi, T_lang_path
-    call _file_read
+    call _core_file_read
     test rax, rax
     jz 30f
     mov rdi, rax
     mov rsi, rdx
     mov edx, 1
-    call _json_decode
+    call _core_json_decode
     cmp rax, V_ARRAY
     jne 20f
     mov r15, rdx
     jmp 30f
 20: TLA rdi, T_lang_path              # Laravel throws; here: no lines
-    call _str_len
+    call _core_str_len
     mov rdx, rax
     TLA rsi, T_lang_path
     LA rdi, l_badjson
-    call _cm_report
+    call _core_cm_report
 30: cmp r14, LC_MAX
     jae 31f
     mov qword ptr [r13], rbx
@@ -176,22 +176,22 @@ FN _lang_table
 80: xor eax, eax
     LEAVE
 
-# (t,a,b) _lang_line(key_ptr, key_len, loc_ptr, loc_len) — the locale's line
+# (t,a,b) _translation_lang_line(key_ptr, key_len, loc_ptr, loc_len) — the locale's line
 # for the key; V_UNDEF when there is none (or it is null)
-FN _lang_line
+FN _translation_lang_line
     ENTER
     mov rbx, rdi
     mov r12, rsi
     mov rdi, rdx
     mov rsi, rcx
-    call _lang_table
+    call _translation_lang_table
     test rax, rax
     jz 8f
     mov rdi, rax
     mov esi, V_STR
     mov rdx, rbx
     mov rcx, r12
-    call _arr_find
+    call _core_arr_find
     test rax, rax
     jz 8f
     mov rdx, qword ptr [rax + 8]
@@ -208,10 +208,10 @@ FN _lang_line
 # ---------------------------------------------------------------------------
 #  Translator::get, makeReplacements
 # ---------------------------------------------------------------------------
-# (ptr, len) _trans_get(key_ptr, key_len, replace_ARR, loc_ptr, loc_len) —
+# (ptr, len) _translation_get(key_ptr, key_len, replace_ARR, loc_ptr, loc_len) —
 # loc_ptr 0: the current locale. Missing (or falsy) lines give the key.
 #   rbx/r12 key, r13 replace, r14/r15 locale, [rsp] .. [rsp + 16] the line
-FN _trans_get
+FN _translation_get
     ENTER 32
     mov rbx, rdi
     mov r12, rsi
@@ -220,14 +220,14 @@ FN _trans_get
     mov r15, r8
     test r14, r14
     jnz 1f
-    call _lang_locale
+    call _translation_lang_locale
     mov r14, rax
     mov r15, rdx
 1:  mov rdi, rbx
     mov rsi, r12
     mov rdx, r14
     mov rcx, r15
-    call _lang_line
+    call _translation_lang_line
     cmp rax, V_UNDEF
     je 3f
     mov qword ptr [rsp], rax
@@ -236,20 +236,20 @@ FN _trans_get
     mov rdi, rax
     mov rsi, rdx
     mov rdx, rcx
-    call _val_truthy                # $line ?: $key
+    call _core_val_truthy                # $line ?: $key
     test rax, rax
     jz 3f
     mov rdi, qword ptr [rsp]
     mov rsi, qword ptr [rsp + 8]
     mov rdx, qword ptr [rsp + 16]
-    call _val_to_str
+    call _core_val_to_str
     jmp 4f
 3:  mov rax, rbx
     mov rdx, r12
 4:  mov rdi, rax
     mov rsi, rdx
     mov rdx, r13
-    call _trans_replace
+    call _translation_replace
     LEAVE
 
 # (ptr, len) _tr_case(ptr, len, upper) — Str::upper (upper = 1) or
@@ -262,7 +262,7 @@ _tr_case:
     test r12, r12
     jz 9f
     mov rdi, r12
-    call _arena_alloc
+    call _core_arena_alloc
     test rax, rax
     jz 9f
     mov r14, rax
@@ -285,12 +285,12 @@ _tr_case:
     mov rdx, r12
     LEAVE
 
-# (ptr, len) _trans_replace(line_ptr, line_len, replace_ARR) —
+# (ptr, len) _translation_replace(line_ptr, line_len, replace_ARR) —
 # makeReplacements(): strtr(line, [':Key' => Ucfirst(v), ':KEY' => UPPER(v),
 # ':key' => v, ...]); longest pattern first, later duplicates win
 #   rbx/r12 line, r13 record cursor, r14 entry, r15 records,
 #   [rsp] entries end, [rsp + 8] output buffer
-FN _trans_replace
+FN _translation_replace
     ENTER 16
     mov rbx, rdi
     mov r12, rsi
@@ -304,7 +304,7 @@ FN _trans_replace
     add rcx, r14
     mov qword ptr [rsp], rcx
     imul rdi, rax, 3 * TR_SIZE
-    call _arena_alloc
+    call _core_arena_alloc
     test rax, rax
     jz 90f
     mov r15, rax                    # records
@@ -314,13 +314,13 @@ FN _trans_replace
     mov rdi, qword ptr [r14 + ENT_KEY]
     mov rsi, qword ptr [r14 + ENT_KEY + 8]
     mov rdx, qword ptr [r14 + ENT_KEY + 16]
-    call _val_to_str
+    call _core_val_to_str
     mov qword ptr [r13 + 2 * TR_SIZE], rax       # ':key'
     mov qword ptr [r13 + 2 * TR_SIZE + 8], rdx
     mov rdi, qword ptr [r14 + ENT_VAL]
     mov rsi, qword ptr [r14 + ENT_VAL + 8]
     mov rdx, qword ptr [r14 + ENT_VAL + 16]
-    call _val_to_str
+    call _core_val_to_str
     mov qword ptr [r13 + 2 * TR_SIZE + 16], rax
     mov qword ptr [r13 + 2 * TR_SIZE + 24], rdx
     mov rdi, qword ptr [r13 + 2 * TR_SIZE]
@@ -358,7 +358,7 @@ FN _trans_replace
     call _tr_strtr
     mov r14, rax
     lea rdi, [rax + 1]
-    call _arena_alloc
+    call _core_arena_alloc
     test rax, rax
     jz 90f
     mov qword ptr [rsp + 8], rax
@@ -414,7 +414,7 @@ _tr_strtr:
 3:  mov rsi, qword ptr [r10]
     mov rdi, qword ptr [rsp]
     lea rdi, [rbx + rdi + 1]
-    call _mem_eq
+    call _core_mem_eq
     test rax, rax
     jz 4f
     mov r10, qword ptr [rsp + 40]
@@ -432,7 +432,7 @@ _tr_strtr:
     mov rdi, r15
     add rdi, qword ptr [rsp + 8]
     mov rsi, qword ptr [r10 + 16]
-    call _mem_copy
+    call _core_mem_copy
     mov r10, qword ptr [rsp + 16]
     mov rdx, qword ptr [r10 + 24]
 51: add qword ptr [rsp + 8], rdx
@@ -529,15 +529,15 @@ _tr_cond:
 8:  mov rcx, -1
     ret
 
-# bool _tr_holds(cond_ptr, cond_len, num_slot) — extractFromString's test
+# bool _translation_tr_holds(cond_ptr, cond_len, num_slot) — extractFromString's test
 #   rbx/r12 condition, r13 number slot, r14 from length, r15 to, [rsp] to length
-FN _tr_holds
+FN _translation_tr_holds
     ENTER 16
     mov rbx, rdi
     mov r12, rsi
     mov r13, rdx
     mov edx, 44
-    call _mem_chr
+    call _core_mem_chr
     test rax, rax
     js 50f
     mov r14, rax                    # from = cond[0, comma)
@@ -601,12 +601,12 @@ _tr_cmp:
     mov rdi, qword ptr [rdx]
     mov rsi, qword ptr [rdx + 8]
     mov rdx, qword ptr [rdx + 16]
-    jmp _val_compare
+    jmp _core_val_compare
 
-# idx _plural_index(loc_ptr, loc_len, num_slot) — getPluralIndex()
+# idx _translation_plural_index(loc_ptr, loc_len, num_slot) — getPluralIndex()
 #   rbx/r12 locale, r13 number slot, r14 _lang_key, r15 rule,
 #   [rsp] .. [rsp + 16] the number
-FN _plural_index
+FN _translation_plural_index
     ENTER 32
     mov rbx, rdi
     mov r12, rsi
@@ -620,25 +620,25 @@ FN _plural_index
     lea rdi, [r14 + 1]
     mov rsi, rbx
     mov rdx, r12
-    call _mem_copy
+    call _core_mem_copy
     mov byte ptr [rax], 32
     mov byte ptr [rax + 1], 0
     mov r15d, 1                     # rule
-    LA rdi, _plural_rule1
-    call _str_len
+    LA rdi, _translation_plural_rule1
+    call _core_str_len
     mov rsi, rax
-    LA rdi, _plural_rule1
+    LA rdi, _translation_plural_rule1
     mov rdx, r14
-    call _mem_find_cstr
+    call _core_mem_find_cstr
     test rax, rax
     jns 10f
     mov r15d, 2
-    LA rdi, _plural_rule2
-    call _str_len
+    LA rdi, _translation_plural_rule2
+    call _core_str_len
     mov rsi, rax
-    LA rdi, _plural_rule2
+    LA rdi, _translation_plural_rule2
     mov rdx, r14
-    call _mem_find_cstr
+    call _core_mem_find_cstr
     test rax, rax
     js 80f
     # is_numeric($number) → abs($number)
@@ -658,7 +658,7 @@ FN _plural_index
     jne 20f
 11: mov rdi, qword ptr [rsp + 8]
     mov rsi, qword ptr [rsp + 16]
-    call _val_is_numeric
+    call _core_val_is_numeric
     test rax, rax
     jz 20f
     mov qword ptr [rsp], rax        # V_INT or V_FLOAT
@@ -685,7 +685,7 @@ FN _plural_index
     mov ecx, V_INT
     mov r8d, 1
     xor r9d, r9d
-    call _val_loose_eq
+    call _core_val_loose_eq
     test rax, rax
     jnz 80f
     cmp r15, 2
@@ -696,7 +696,7 @@ FN _plural_index
     mov ecx, V_INT
     xor r8d, r8d
     xor r9d, r9d
-    call _val_loose_eq
+    call _core_val_loose_eq
     test rax, rax
     jnz 80f
 81: mov eax, 1
@@ -704,9 +704,9 @@ FN _plural_index
 80: xor eax, eax
     LEAVE
 
-# (ptr, len) _tr_trim(ptr, len) — PHP trim() (leaf)
-.globl _tr_trim                     # also the View bridge's @endlang
-_tr_trim:
+# (ptr, len) _translation_tr_trim(ptr, len) — PHP trim() (leaf)
+.globl _translation_tr_trim                     # also the View bridge's @endlang
+_translation_tr_trim:
     mov rax, rdi
     mov rdx, rsi
 1:  test rdx, rdx
@@ -738,12 +738,12 @@ _tr_trim:
     jnz 3b
 9:  ret
 
-# (ptr, len) _trans_select(line, line_len, num_slot, loc_ptr, loc_len) —
+# (ptr, len) _translation_select(line, line_len, num_slot, loc_ptr, loc_len) —
 # MessageSelector::choose(); loc_ptr 0 = no locale (plural index 0)
 #   rbx/r12 line, r13 number slot, r14/r15 locale, [rsp] segment start,
 #   [rsp + 8] segment length, [rsp + 16] value offset / plural index,
 #   [rsp + 24] segment index
-FN _trans_select
+FN _translation_select
     ENTER 32
     mov rbx, rdi
     mov r12, rsi
@@ -757,7 +757,7 @@ FN _trans_select
     mov rsi, r12
     sub rsi, rax
     mov edx, 124
-    call _mem_chr
+    call _core_mem_chr
     mov rcx, r12
     sub rcx, qword ptr [rsp]
     test rax, rax
@@ -773,7 +773,7 @@ FN _trans_select
     mov rdi, rax
     mov rsi, rdx
     mov rdx, r13
-    call _tr_holds
+    call _translation_tr_holds
     test rax, rax
     jz 3f
     mov rdi, rbx
@@ -781,7 +781,7 @@ FN _trans_select
     add rdi, qword ptr [rsp + 16]
     mov rsi, qword ptr [rsp + 8]
     sub rsi, qword ptr [rsp + 16]
-    call _tr_trim
+    call _translation_tr_trim
     LEAVE
 3:  mov rax, qword ptr [rsp]
     add rax, qword ptr [rsp + 8]
@@ -793,7 +793,7 @@ FN _trans_select
     mov rdi, r14
     mov rsi, r15
     mov rdx, r13
-    call _plural_index
+    call _translation_plural_index
     mov qword ptr [rsp + 16], rax
     mov qword ptr [rsp], 0          # segment start
     mov qword ptr [rsp + 24], 0     # segment index
@@ -802,7 +802,7 @@ FN _trans_select
     mov rsi, r12
     sub rsi, rax
     mov edx, 124
-    call _mem_chr
+    call _core_mem_chr
     mov rcx, r12
     sub rcx, qword ptr [rsp]
     mov rdx, rax
@@ -855,15 +855,15 @@ _tr_arg_locale:
     mov rdi, qword ptr [rbx]
     mov rsi, qword ptr [rbx + 8]
     mov rdx, qword ptr [rbx + 16]
-    call _val_truthy
+    call _core_val_truthy
     test rax, rax
     jz 8f
     mov rdi, qword ptr [rbx]
     mov rsi, qword ptr [rbx + 8]
     mov rdx, qword ptr [rbx + 16]
-    call _val_to_str
+    call _core_val_to_str
     LEAVE
-8:  call _lang_locale
+8:  call _translation_lang_locale
     LEAVE
 
 # ARR* _tr_arg_arr(argv, argc, i) — argument i if it is an array, else 0 (leaf)
@@ -881,14 +881,14 @@ _tr_arg_arr:
 
 # Translator::get(key, replace = [], locale = null) — also trans(key, ...)
 #   rbx argv, r12 argc, r13/r14 key, r15 replace
-FN _tr_get_argv
+FN _translation_tr_get_argv
     ENTER
     mov rbx, rdi
     mov r12, rsi
     mov rdi, qword ptr [rbx]
     mov rsi, qword ptr [rbx + 8]
     mov rdx, qword ptr [rbx + 16]
-    call _val_to_str
+    call _core_val_to_str
     mov r13, rax
     mov r14, rdx
     mov rdi, rbx
@@ -905,7 +905,7 @@ FN _tr_get_argv
     mov rdi, r13
     mov rsi, r14
     mov rdx, r15
-    call _trans_get
+    call _translation_get
     mov rcx, rdx
     mov rdx, rax
     mov eax, V_STR
@@ -923,20 +923,20 @@ _tr_key_null:
 1:  ret
 
 # __(key = null, replace = [], locale = null) — null for a null key
-FN _fn___
+FN _translation_fn___
     call _tr_key_null                # leaf: stack alignment does not matter
     test rax, rax
-    jz _tr_get_argv
+    jz _translation_tr_get_argv
     xor eax, eax                    # V_NULL
     xor edx, edx
     xor ecx, ecx
     ret
 
 # trans(key = null, replace = [], locale = null) — the translator for a null key
-FN _fn_trans
+FN _translation_fn_trans
     call _tr_key_null                # leaf: stack alignment does not matter
     test rax, rax
-    jz _tr_get_argv
+    jz _translation_tr_get_argv
     mov eax, V_OBJECT
     mov edx, OBJ_TRANSLATOR
     xor ecx, ecx
@@ -945,7 +945,7 @@ FN _fn_trans
 # trans_choice(key, number, replace = [], locale = null) — Translator::choice
 #   rbx argv, r12 argc, r13/r14 key, r15 _tr_num,
 #   [rsp] / [rsp + 8] the locale, later the chosen line; [rsp + 16] replace
-FN _fn_trans_choice
+FN _translation_fn_trans_choice
     ENTER 32
     mov rbx, rdi
     mov r12, rsi
@@ -954,7 +954,7 @@ FN _fn_trans_choice
     mov rdi, qword ptr [rbx]
     mov rsi, qword ptr [rbx + 8]
     mov rdx, qword ptr [rbx + 16]
-    call _val_to_str
+    call _core_val_to_str
     mov r13, rax                    # key
     mov r14, rdx
     # the number; countables are counted
@@ -972,7 +972,7 @@ FN _fn_trans_choice
     je 2f
     cmp rdi, V_TABLE
     jne 3f
-2:  call _val_count
+2:  call _core_val_count
     mov qword ptr [r15], V_INT
     mov qword ptr [r15 + 8], rax
     mov qword ptr [r15 + 16], 0
@@ -988,10 +988,10 @@ FN _fn_trans_choice
     mov rsi, r14
     mov rcx, rdx
     mov rdx, rax
-    call _lang_line
+    call _translation_lang_line
     cmp rax, V_UNDEF
     jne 5f
-    call _lang_fallback
+    call _translation_lang_fallback
     mov qword ptr [rsp], rax
     mov qword ptr [rsp + 8], rdx
     # $line = get($key, [], $locale)
@@ -1000,14 +1000,14 @@ FN _fn_trans_choice
     xor edx, edx
     mov rcx, qword ptr [rsp]
     mov r8, qword ptr [rsp + 8]
-    call _trans_get
+    call _translation_get
     # choose($line, $number, $locale)
     mov rdi, rax
     mov rsi, rdx
     mov rdx, r15
     mov rcx, qword ptr [rsp]
     mov r8, qword ptr [rsp + 8]
-    call _trans_select
+    call _translation_select
     mov qword ptr [rsp], rax
     mov qword ptr [rsp + 8], rdx
     # $replace['count'] ??= $number
@@ -1022,22 +1022,22 @@ FN _fn_trans_choice
     mov esi, V_STR
     LA rdx, l_count
     mov ecx, 5
-    call _arr_find
+    call _core_arr_find
     test rax, rax
     jz 7f
     cmp qword ptr [rax], V_NULL
     jg 8f
 7:  mov rdi, qword ptr [rsp + 16]
-    call _arr_clone
+    call _core_arr_clone
     jmp 61f
 6:  mov edi, 1
-    call _arr_new
+    call _core_arr_new
 61: mov qword ptr [rsp + 16], rax
     mov rdi, rax
     mov esi, V_STR
     LA rdx, l_count
     mov ecx, 5
-    call _arr_slot
+    call _core_arr_slot
     mov rcx, qword ptr [r15]
     mov qword ptr [rax], rcx
     mov rcx, qword ptr [r15 + 8]
@@ -1047,20 +1047,20 @@ FN _fn_trans_choice
 8:  mov rdi, qword ptr [rsp]
     mov rsi, qword ptr [rsp + 8]
     mov rdx, qword ptr [rsp + 16]
-    call _trans_replace
+    call _translation_replace
     mov rcx, rdx
     mov rdx, rax
     mov eax, V_STR
     LEAVE
 90: LSTR rdi, "trans_choice() expects at least 2 arguments"
-    call _val_set_error
+    call _core_val_set_error
     xor eax, eax                    # V_NULL
     xor edx, edx
     xor ecx, ecx
     LEAVE
 
 # app() — the application; app('translator') — the translator
-FN _fn_app
+FN _translation_fn_app
     ENTER
     mov rbx, rdi
     mov r12, rsi
@@ -1070,11 +1070,11 @@ FN _fn_app
     mov rdi, qword ptr [rbx]
     mov rsi, qword ptr [rbx + 8]
     mov rdx, qword ptr [rbx + 16]
-    call _val_to_str
+    call _core_val_to_str
     mov rdi, rax
     mov rsi, rdx
     LA rdx, l_translator
-    call _slice_eq_cstr
+    call _core_slice_eq_cstr
     test rax, rax
     jz 8f
     mov eax, V_OBJECT
@@ -1086,7 +1086,7 @@ FN _fn_app
     xor ecx, ecx
     LEAVE
 8:  LSTR rdi, "app(): unknown binding (only app() and app('translator') exist)"
-    call _val_set_error
+    call _core_val_set_error
     xor eax, eax                    # V_NULL
     xor edx, edx
     xor ecx, ecx
@@ -1096,10 +1096,10 @@ FN _fn_app
 #  methods (Helpers' h_methods): (t,a,b) handler(recv_slot, argv, argc)
 # ---------------------------------------------------------------------------
 # app()->getLocale() / currentLocale(), translator->getLocale()
-FN _apm_get_locale
+FN _translation_apm_get_locale
     push rbp
     mov rbp, rsp
-    call _lang_locale
+    call _translation_lang_locale
     mov rcx, rdx
     mov rdx, rax
     mov eax, V_STR
@@ -1108,11 +1108,11 @@ FN _apm_get_locale
 
 # app()->isLocale(locale)
 #   rbx argv, r12 argc, r13/r14 the current locale
-FN _apm_is_locale
+FN _translation_apm_is_locale
     ENTER
     mov rbx, rsi
     mov r12, rdx
-    call _lang_locale
+    call _translation_lang_locale
     mov r13, rax
     mov r14, rdx
     xor eax, eax
@@ -1121,13 +1121,13 @@ FN _apm_is_locale
     mov rdi, qword ptr [rbx]
     mov rsi, qword ptr [rbx + 8]
     mov rdx, qword ptr [rbx + 16]
-    call _val_to_str
+    call _core_val_to_str
     cmp rdx, r14
     jne 8f
     mov rdi, rax
     mov rsi, r13
     mov rdx, r14
-    call _mem_eq
+    call _core_mem_eq
     jmp 9f
 8:  xor eax, eax
 9:  mov rdx, rax
@@ -1136,23 +1136,23 @@ FN _apm_is_locale
     LEAVE
 
 # translator->get(key, replace, locale) / ->choice(key, number, replace, locale)
-FN _tm_get
+FN _translation_tm_get
     mov rdi, rsi
     mov rsi, rdx
     test rsi, rsi
-    jnz _tr_get_argv
+    jnz _translation_tr_get_argv
     xor eax, eax                    # V_NULL
     xor edx, edx
     xor ecx, ecx
     ret
-FN _tm_choice
+FN _translation_tm_choice
     mov rdi, rsi
     mov rsi, rdx
-    jmp _fn_trans_choice
+    jmp _translation_fn_trans_choice
 
 # translator->has(key, locale = null) — a non-null JSON line exists
 #   rbx argv, r12 argc, r13/r14 key
-FN _tm_has
+FN _translation_tm_has
     ENTER
     mov rbx, rsi
     mov r12, rdx
@@ -1162,7 +1162,7 @@ FN _tm_has
     mov rdi, qword ptr [rbx]
     mov rsi, qword ptr [rbx + 8]
     mov rdx, qword ptr [rbx + 16]
-    call _val_to_str
+    call _core_val_to_str
     mov r13, rax
     mov r14, rdx
     mov rdi, rbx
@@ -1173,7 +1173,7 @@ FN _tm_has
     mov rdx, rax
     mov rdi, r13
     mov rsi, r14
-    call _lang_line
+    call _translation_lang_line
     cmp rax, V_UNDEF
     setne al
     movzx eax, al
